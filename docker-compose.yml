@@ -1,0 +1,24 @@
+version: '3.8'
+
+services:
+  # 1. 你們自製的後端伺服器
+  my-backend:
+    build: ./backend       # 指向 backend 資料夾，Docker 會去讀裡面的 Dockerfile
+    container_name: my-backend
+    ports:
+      - "8000:8000"        # 開放 8000 通訊埠給你們的「前端」呼叫 (可依需求修改)
+    environment:
+      - OLLAMA_API_URL=http://ollama:11434  # 設定環境變數，讓你們的後端知道去哪裡找 Ollama
+    depends_on:
+      - ollama             # 確保 Ollama 先啟動後，才啟動你們的後端
+
+  # 2. 負責跑 AI 的 Ollama 伺服器
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    volumes:
+      - ${USERPROFILE}/.ollama:/root/.ollama
+    # 這裡不需要設定 ports 對外開放，因為在 Docker 內部網路中，
+    # 你們的 my-backend 已經可以直接透過 http://ollama:11434 呼叫到它。
+    # 這樣也能避免其他人直接連到你們的 AI 模型。
+    restart: always

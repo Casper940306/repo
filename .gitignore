@@ -1,0 +1,11 @@
+# 忽略 Ollama 下載的龐大模型檔案
+ollama_data/
+
+# 忽略 Python 產生的快取檔案
+__pycache__/
+*.pyc
+*.pyo
+
+# 忽略作業系統產生的隱藏檔 (Mac/Windows)
+.DS_Store
+Thumbs.db
