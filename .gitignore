@@ -1,11 +1,21 @@
-# 忽略 Ollama 下載的龐大模型檔案
+# Python 暫存檔
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Docker 與 環境變數
+.env
+docker-compose.override.yml
+
+# 重點：不要上傳大型資料庫與模型
+backend/chroma_db/
 ollama_data/
 
-# 忽略 Python 產生的快取檔案
-__pycache__/
-*.pyc
-*.pyo
+# 如果你不想把 1800 份 PDF 上傳（建議另外備份）
+backend/docs/*.pdf
 
-# 忽略作業系統產生的隱藏檔 (Mac/Windows)
+# 作業系統暫存
 .DS_Store
 Thumbs.db

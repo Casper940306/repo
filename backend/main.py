@@ -1,44 +1,89 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI
 from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
 import requests
-import os
+import logging
+from langchain_community.embeddings import OllamaEmbeddings
+from langchain_community.vectorstores import Chroma
+
+# 設定日誌，確保在 Docker 中能看到訊息
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
-# 允許前端跨域呼叫 API
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
-    allow_credentials=True,
+    allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# 設定 Ollama 的網址 (預設指向 Docker 內部的 ollama 容器)
-OLLAMA_API_URL = os.getenv("OLLAMA_API_URL", "http://ollama:11434")
-
-class ChatRequest(BaseModel):
+class Message(BaseModel):
     message: str
 
+# 啟動時載入資料庫
+logger.info("正在載入向量資料庫...")
+embeddings = OllamaEmbeddings(
+    model="nomic-embed-text",
+    base_url="http://ollama:11434"
+)
+db = Chroma(persist_directory="./chroma_db", embedding_function=embeddings)
+logger.info("資料庫載入完成！")
+
 @app.post("/api/chat")
-def chat_with_gemma(request: ChatRequest):
-    payload = {
-        "model": "gemma3:4b",
-        "messages": [
-            {"role": "user", "content": request.message}
-        ],
-        "stream": False
-    }
+async def chat(msg: Message):
+    user_question = msg.message
+
+    # 階段 1：針對英文資料庫優化的搜尋關鍵字
+    keyword_prompt = f"""你是一個翻譯專家與技術文件分析師。
+使用者的問題是中文，但資料庫是英文的 grandMA2 技術手冊。
+請將使用者的問題轉化為 3-5 個「最精確的英文技術關鍵字」。
+
+範例：
+問：如何設定預設值？ -> 答：Preset store setup configuration
+問：什麼是追蹤？ -> 答：Tracking sequence options mode
+
+問題：{user_question}
+請直接回覆英文關鍵字，不要有額外文字。
+"""
+    
+    try:
+        kw_response = requests.post("http://ollama:11434/api/generate", 
+                                    json={"model": "gemma3:4b", "prompt": keyword_prompt, "stream": False})
+        search_query = kw_response.json().get("response", user_question).strip()
+        logger.info(f"🔍 轉化後的英文關鍵字: {search_query}")
+    except Exception:
+        search_query = user_question
+
+    # 階段 2：資料檢索
+    docs = db.max_marginal_relevance_search(search_query, k=5, fetch_k=20)
+    context = ""
+    for i, doc in enumerate(docs):
+        context += f"[文件內容 {i+1}]:\n{doc.page_content}\n\n"
+
+    # 階段 3：結構化回答 (強勢排版)
+    final_prompt = f"""請根據提供的英文參考資料，以專業助理的身份回答問題。
+    
+【參考資料】
+{context if context.strip() else "（未找到相關內容）"}
+
+【回覆規範】
+1. 必須使用「中文」回覆。
+2. 請使用以下結構排版：
+   - ## 💡 核心概念：(用一句話解釋這是什麼)
+   - ## 📋 詳細說明：(分點條列資料中的重要細節)
+   - ## ⚙️ 實際操作：(如果有提到步驟，請列出 1. 2. 3.)
+3. 如果資料庫沒有相關資訊，請直接回答「抱歉，資料庫中沒有相關記錄」。
+4. 專業術語請保留 (英文)。
+
+使用者問題：{user_question}
+"""
 
     try:
-        # 向 Ollama 發送請求
-        response = requests.post(f"{OLLAMA_API_URL}/api/chat", json=payload)
-        response.raise_for_status() 
-        
-        # 回傳 AI 的回覆
-        result = response.json()
-        return {"reply": result["message"]["content"]}
-        
-    except requests.exceptions.RequestException as e:
-        raise HTTPException(status_code=500, detail=f"無法連線至 Ollama: {str(e)}")
+        response = requests.post("http://ollama:11434/api/generate", 
+                                 json={"model": "gemma3:4b", "prompt": final_prompt, "stream": False})
+        data = response.json()
+        return {"reply": data.get("response", "AI 沒有回傳內容")}
+    except Exception as e:
+        return {"reply": f"連線錯誤：{str(e)}"}
