@@ -5,7 +5,10 @@ pydantic
 langchain
 langchain-community
 langchain-chroma
+langchain-core
 chromadb
 pymupdf
 pandas
 openpyxl
+python-multipart
+pypdf

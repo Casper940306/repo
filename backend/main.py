@@ -1,10 +1,20 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, File, UploadFile
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 import requests
 import logging
+import os
+import shutil
+import json
+from fastapi.responses import StreamingResponse
+import asyncio
+from fastapi.concurrency import run_in_threadpool
+import time
+
 from langchain_community.embeddings import OllamaEmbeddings
 from langchain_community.vectorstores import Chroma
+from langchain_community.document_loaders import PyMuPDFLoader, TextLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 # 設定日誌，確保在 Docker 中能看到訊息
 logging.basicConfig(level=logging.INFO)
@@ -31,22 +41,73 @@ embeddings = OllamaEmbeddings(
 db = Chroma(persist_directory="./chroma_db", embedding_function=embeddings)
 logger.info("資料庫載入完成！")
 
+DOCS_DIR = "./docs"
+os.makedirs(DOCS_DIR, exist_ok=True)
+
+@app.post("/api/upload")
+def upload_file(file: UploadFile = File(...)):
+    # 這是同步產生器
+    def log_generator():
+        try:
+            # 1. 儲存檔案
+            file_location = os.path.join(DOCS_DIR, file.filename)
+            with open(file_location, "wb+") as f:
+                shutil.copyfileobj(file.file, f)
+            
+            msg1 = f"📥 檔案已儲存: {file.filename}"
+            logger.info(msg1)
+            yield json.dumps({"log": msg1}) + "\n"
+            
+            # 2. 準備讀取
+            msg2 = "⏳ 正在啟動 PDF 解析器..."
+            logger.info(msg2)
+            yield json.dumps({"log": msg2}) + "\n"
+            
+            if file.filename.endswith(".pdf"):
+                loader = PyMuPDFLoader(file_location)
+            else:
+                loader = TextLoader(file_location, autodetect_encoding=True)
+            
+            # 3. 執行讀取 (同步執行，FastAPI 會自動在後台執行緒跑這段)
+            documents = loader.load()
+            
+            msg3 = f"⏳ 成功讀取 {len(documents)} 頁，準備寫入資料庫..."
+            logger.info(msg3)
+            yield json.dumps({"log": msg3}) + "\n"
+
+            # 4. 切分與寫入
+            text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
+            chunks = text_splitter.split_documents(documents)
+            
+            db.add_documents(chunks)
+            if hasattr(db, 'persist'):
+                db.persist()
+                
+            # 5. 完成
+            final_msg = f"✅ 處理完成！共加入 {len(chunks)} 個區塊。"
+            logger.info(final_msg)
+            yield json.dumps({"status": "success", "message": final_msg, "log": "✅ 處理完畢！"}) + "\n"
+
+        except Exception as e:
+            err_msg = f"❌ 錯誤: {str(e)}"
+            logger.error(err_msg)
+            yield json.dumps({"status": "error", "message": str(e), "log": err_msg}) + "\n"
+
+    # 返回串流
+    return StreamingResponse(log_generator(), media_type="application/x-ndjson")
+    
+
 @app.post("/api/chat")
-async def chat(msg: Message):
+def chat(msg: Message):
     user_question = msg.message
 
     # 階段 1：針對英文資料庫優化的搜尋關鍵字
     keyword_prompt = f"""你是一個翻譯專家與技術文件分析師。
-使用者的問題是中文，但資料庫是英文的 grandMA2 技術手冊。
-請將使用者的問題轉化為 3-5 個「最精確的英文技術關鍵字」。
+    請將使用者的問題轉化為 3-5 個「最精確的英文技術關鍵字」。
 
-範例：
-問：如何設定預設值？ -> 答：Preset store setup configuration
-問：什麼是追蹤？ -> 答：Tracking sequence options mode
-
-問題：{user_question}
-請直接回覆英文關鍵字，不要有額外文字。
-"""
+    問題：{user_question}
+    請直接回覆英文關鍵字，不要有額外文字。
+    """
     
     try:
         kw_response = requests.post("http://ollama:11434/api/generate", 
