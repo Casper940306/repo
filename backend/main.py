@@ -1,15 +1,29 @@
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, UploadFile, Form, Depends
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 import requests
 import logging
 import os
+import uuid
 import shutil
 import json
 from fastapi.responses import StreamingResponse
 import asyncio
 from fastapi.concurrency import run_in_threadpool
 import time
+import bcrypt
+
+from fastapi import HTTPException, Depends, Request
+from sqlalchemy.orm import Session
+import re
+import schemas
+from database import get_db
+
+import database
+import models
+from database import engine
+# 告訴 SQLAlchemy：把 models 裡面定義的資料表全部建立到資料庫裡
+models.Base.metadata.create_all(bind=engine)
 
 from langchain_community.embeddings import OllamaEmbeddings
 from langchain_community.vectorstores import Chroma
@@ -21,6 +35,32 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI()
+
+##密碼加密
+def get_password_hash(password: str) -> str:
+    # bcrypt 需要將字串轉成 bytes 才能加密
+    salt = bcrypt.gensalt()
+    hashed = bcrypt.hashpw(password.encode('utf-8'), salt)
+    return hashed.decode('utf-8') # 轉回字串存入資料庫
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    # 驗證時也需要雙方都是 bytes 格式
+    return bcrypt.checkpw(
+        plain_password.encode('utf-8'), 
+        hashed_password.encode('utf-8')
+    )
+##密碼加密
+
+# 操作日誌紀錄函式
+def log_operation(db: Session, username: str, action: str, details: str = None, ip: str = None):
+    new_log = models.OperationLog(
+        username=username,
+        action=action,
+        details=details,
+        ip_address=ip
+    )
+    db.add(new_log)
+    db.commit()
 
 app.add_middleware(
     CORSMiddleware,
@@ -44,17 +84,79 @@ logger.info("資料庫載入完成！")
 DOCS_DIR = "./docs"
 os.makedirs(DOCS_DIR, exist_ok=True)
 
+### API 路由定義 ###
+#註冊
+def validate_password_strength(password: str) -> bool:
+    # 正規表達式：至少 8 碼，包含小寫 (a-z) 與大寫 (A-Z)
+    pattern = r'^(?=.*[a-z])(?=.*[A-Z]).{8,}$'
+    return bool(re.match(pattern, password))
+
+@app.post("/api/register")
+def register(user: schemas.UserAuth, db: Session = Depends(get_db)):
+    # 檢查密碼強度
+    if not validate_password_strength(user.password):
+        raise HTTPException(status_code=400, detail="密碼強度不足：需至少8碼，且包含大小寫英文字母。")
+    
+    # 檢查帳號是否已存在
+    existing_user = db.query(models.User).filter(models.User.username == user.username).first()
+    if existing_user:
+        raise HTTPException(status_code=400, detail="帳號已被使用。")
+
+    # 密碼加密後存入資料庫
+    new_user = models.User(
+        username=user.username,
+        password_hash=get_password_hash(user.password)
+    )
+    db.add(new_user)
+    db.commit()
+    return {"status": "success", "message": "註冊成功！"}
+
+#登入
+@app.post("/api/login")
+def login(user: schemas.UserAuth, request: Request, db: Session = Depends(get_db)):
+    # 統一錯誤訊息，不洩漏帳號是否存在
+    generic_error_msg = "帳號或密碼錯誤"
+    
+    db_user = db.query(models.User).filter(models.User.username == user.username).first()
+    
+    # 若帳號不存在，或密碼比對失敗
+    if not db_user or not verify_password(user.password, db_user.password_hash):
+        # 紀錄登入失敗 (包含輸入的帳號與 IP)
+        client_ip = request.client.host
+        failed_attempt = models.FailedLogin(username=user.username, ip_address=client_ip)
+        db.add(failed_attempt)
+        db.commit()
+        
+        raise HTTPException(status_code=401, detail=generic_error_msg)
+    
+    log_operation(db, user.username, "LOGIN", "使用者成功登入", request.client.host)
+    return {"status": "success", "message": "登入成功"}
+
 @app.post("/api/upload")
-def upload_file(file: UploadFile = File(...)):
+def upload_file(
+    request: Request,                   # 👈 接收請求資訊 (為了抓 IP)
+    file: UploadFile = File(...), 
+    username: str = Form(...),          # 👈 接收前端傳來的使用者帳號
+    sql_db: Session = Depends(get_db)   # 👈 接收 SQLite 資料庫連線 (改名為 sql_db 避免衝突)
+):
+    MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB 
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=413, detail="檔案太大！請上傳小於 10MB 的檔案。")
+    
+    original_filename = file.filename
+    file_ext = os.path.splitext(original_filename)[1].lower() 
+    safe_filename = f"{uuid.uuid4().hex}{file_ext}"
     # 這是同步產生器
     def log_generator():
         try:
             # 1. 儲存檔案
-            file_location = os.path.join(DOCS_DIR, file.filename)
+            
+            file_location = os.path.join(DOCS_DIR, safe_filename)
             with open(file_location, "wb+") as f:
                 shutil.copyfileobj(file.file, f)
             
-            msg1 = f"📥 檔案已儲存: {file.filename}"
+            msg1 = f"📥 檔案已儲存: {safe_filename}"
             logger.info(msg1)
             yield json.dumps({"log": msg1}) + "\n"
             
@@ -75,7 +177,7 @@ def upload_file(file: UploadFile = File(...)):
             logger.info(msg3)
             yield json.dumps({"log": msg3}) + "\n"
 
-            # 4. 切分與寫入
+            # 4. 切分與寫入 (這邊的 db 是你原本的 Chroma 向量資料庫)
             text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
             chunks = text_splitter.split_documents(documents)
             
@@ -86,6 +188,11 @@ def upload_file(file: UploadFile = File(...)):
             # 5. 完成
             final_msg = f"✅ 處理完成！共加入 {len(chunks)} 個區塊。"
             logger.info(final_msg)
+
+            # 👇 核心修改：當一切都成功處理完畢後，把紀錄寫進 SQLite
+            # 注意這裡使用的是剛剛改名的 sql_db
+            log_operation(sql_db, username, "UPLOAD", f"上傳檔案：{original_filename} (存為 {safe_filename})", request.client.host)
+
             yield json.dumps({"status": "success", "message": final_msg, "log": "✅ 處理完畢！"}) + "\n"
 
         except Exception as e:

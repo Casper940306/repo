@@ -101,7 +101,9 @@
 
             const formData = new FormData();
             formData.append("file", file);
-
+            const savedUsername = localStorage.getItem("username") || "未知使用者";
+            formData.append("username", savedUsername);
+            
             try {
                 const response = await fetch('http://localhost:8000/api/upload', {
                     method: 'POST',

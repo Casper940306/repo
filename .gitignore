@@ -4,6 +4,7 @@ __pycache__/
 *$py.class
 .venv/
 venv/
+.db
 
 # Docker 與 環境變數
 .env

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 知識庫助理 - 登入系統</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background-color: white;
+            padding: 40px;
+            border-radius: 12px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.1);
+            width: 350px;
+            text-align: center;
+        }
+        h2 { color: #333; margin-bottom: 20px; }
+        input {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            box-sizing: border-box;
+            font-size: 16px;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-top: 15px;
+            transition: background 0.3s;
+        }
+        button:hover { background-color: #45a049; }
+        .toggle-link {
+            display: block;
+            margin-top: 15px;
+            color: #007BFF;
+            text-decoration: none;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .toggle-link:hover { text-decoration: underline; }
+        .message { margin-top: 15px; font-weight: bold; font-size: 14px; }
+        .error { color: red; }
+        .success { color: green; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2 id="form-title">歡迎登入</h2>
+    
+    <input type="text" id="username" placeholder="請輸入帳號" required>
+    <input type="password" id="password" placeholder="請輸入密碼" required>
+    
+    <button type="button" id="action-btn" onclick="submitForm()">登入</button>
+    
+    <div id="message-box" class="message"></div>
+
+    <a class="toggle-link" id="toggle-link" onclick="toggleMode()">沒有帳號嗎？點此註冊</a>
+</div>
+
+<script>
+    // 預設為登入模式
+    let isLoginMode = true; 
+
+    // 切換 登入 / 註冊 模式
+    function toggleMode() {
+        isLoginMode = !isLoginMode;
+        document.getElementById("form-title").innerText = isLoginMode ? "歡迎登入" : "建立新帳號";
+        document.getElementById("action-btn").innerText = isLoginMode ? "登入" : "註冊";
+        document.getElementById("toggle-link").innerText = isLoginMode ? "沒有帳號嗎？點此註冊" : "已有帳號？點此登入";
+        document.getElementById("message-box").innerText = ""; // 清空訊息
+        document.getElementById("password").placeholder = isLoginMode ? "請輸入密碼" : "至少8碼，需含大小寫英文字母";
+    }
+
+    // 送出表單到後端
+    async function submitForm() {
+        const user = document.getElementById("username").value;
+        const pass = document.getElementById("password").value;
+        const msgBox = document.getElementById("message-box");
+
+        // 簡單的防呆檢查
+        if(!user || !pass) {
+            msgBox.className = "message error";
+            msgBox.innerText = "請填寫帳號與密碼！";
+            return;
+        }
+
+        msgBox.innerText = "處理中...";
+        msgBox.className = "message";
+
+        // 決定要呼叫哪一支 API
+        const endpoint = isLoginMode ? "http://localhost:8000/api/login" : "http://localhost:8000/api/register";
+
+        try {
+            // 使用 fetch 向 FastAPI 發送請求
+            const response = await fetch(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username: user, password: pass })
+            });
+
+            // 解析後端回傳的 JSON 格式
+            const data = await response.json();
+
+            // 判斷是否成功 (HTTP 狀態碼 200-299)
+            if (response.ok) {
+                msgBox.className = "message success";
+                msgBox.innerText = data.message;
+                
+                // 如果是註冊成功，自動幫使用者切換到登入模式
+                if(!isLoginMode) {
+                    setTimeout(() => toggleMode(), 1500);
+                } else {
+                    // 如果是登入成功，準備進入 AI 聊天室
+                    console.log("1. 收到後端成功回應");
+                    localStorage.setItem("username", user);
+                    console.log("2. 已經將帳號存入 localStorage");
+                    setTimeout(() => {
+                        console.log("3. 準備執行跳轉！");
+                        window.location.href = "chat.html";
+                    }, 1000);
+                }
+            } else {
+                // 如果後端擋下來 (例如密碼太弱、帳號重複、密碼錯誤)
+                msgBox.className = "message error";
+                // 顯示我們在 FastAPI 裡設定的 detail 錯誤訊息
+                msgBox.innerText = data.detail || "發生未知錯誤"; 
+            }
+        } catch (error) {
+            msgBox.className = "message error";
+            msgBox.innerText = "無法連線到伺服器，請確認後端已啟動。";
+        }
+    }
+</script>
+
+</body>
+</html>

@@ -12,3 +12,6 @@ pandas
 openpyxl
 python-multipart
 pypdf
+passlib
+bcrypt
+sqlalchemy
