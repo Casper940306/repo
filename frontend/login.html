@@ -75,7 +75,7 @@
 </div>
 
 <script>
-    // 預設為登入模式
+    // 預設為登入模式~
     let isLoginMode = true; 
 
     // 切換 登入 / 註冊 模式
@@ -105,14 +105,15 @@
         msgBox.className = "message";
 
         // 決定要呼叫哪一支 API
-        const endpoint = isLoginMode ? "http://localhost:8000/api/login" : "http://localhost:8000/api/register";
+        const endpoint = isLoginMode ? "/api/login" : "/api/register";
 
         try {
             // 使用 fetch 向 FastAPI 發送請求
             const response = await fetch(endpoint, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username: user, password: pass })
+                body: JSON.stringify({ username: user, password: pass }),
+                credentials: "include"
             });
 
             // 解析後端回傳的 JSON 格式
@@ -129,11 +130,11 @@
                 } else {
                     // 如果是登入成功，準備進入 AI 聊天室
                     console.log("1. 收到後端成功回應");
-                    localStorage.setItem("username", user);
-                    console.log("2. 已經將帳號存入 localStorage");
+                    sessionStorage.setItem("username", user);
+                    console.log("2. 已經將帳號存入 sessionStorage");
                     setTimeout(() => {
                         console.log("3. 準備執行跳轉！");
-                        window.location.href = "chat.html";
+                        window.location.href = "/chat";
                     }, 1000);
                 }
             } else {

@@ -11,6 +11,7 @@ services:
     # 這是最重要的同步設定：將電腦的 ./backend 資料夾掛載到容器的 /app
     volumes:
       - ./backend:/app
+      - ./frontend:/frontend
     ports:
       - "8000:8000"
     depends_on:

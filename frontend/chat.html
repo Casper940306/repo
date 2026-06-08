@@ -3,7 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <title>AI 知識庫助理</title>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script 
+        src="https://cdn.jsdelivr.net/npm/marked/marked.min.js">
+    </script>
     <style>
         body { font-family: sans-serif; background: #f0f2f5; padding: 20px; }
         #chat-container { max-width: 800px; margin: auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); height: 80vh; display: flex; flex-direction: column; }
@@ -101,9 +103,9 @@
 
             const formData = new FormData();
             formData.append("file", file);
-            const savedUsername = localStorage.getItem("username") || "未知使用者";
+            const savedUsername = sessionStorage.getItem("username") || "未知使用者";
             formData.append("username", savedUsername);
-            
+
             try {
                 const response = await fetch('http://localhost:8000/api/upload', {
                     method: 'POST',

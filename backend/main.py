@@ -1,13 +1,15 @@
-from fastapi import FastAPI, File, UploadFile, Form, Depends
+from fastapi import FastAPI, File, UploadFile, Form, Depends,Response,Cookie
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 import requests
 import logging
 import os
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+FRONTEND_DIR = os.path.join(os.path.dirname(BASE_DIR), "frontend")
 import uuid
 import shutil
 import json
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse,FileResponse,RedirectResponse
 import asyncio
 from fastapi.concurrency import run_in_threadpool
 import time
@@ -111,9 +113,25 @@ def register(user: schemas.UserAuth, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "success", "message": "註冊成功！"}
 
+
+@app.get("/")
+def get_login_page():
+    file_path = os.path.join(FRONTEND_DIR, "login.html")
+    return FileResponse(file_path)
+
+@app.get("/chat")
+def get_chat_page(username: str = Cookie(None)):
+    if not username:
+        # 如果沒有通行證，直接在後端強制轉址回首頁
+        return RedirectResponse(url="/")
+    
+    # 使用絕對路徑讀取 chat.html
+    file_path = os.path.join(FRONTEND_DIR, "chat.html")
+    return FileResponse(file_path)
+
 #登入
 @app.post("/api/login")
-def login(user: schemas.UserAuth, request: Request, db: Session = Depends(get_db)):
+def login(user: schemas.UserAuth, request: Request, response: Response, db: Session = Depends(get_db)):
     # 統一錯誤訊息，不洩漏帳號是否存在
     generic_error_msg = "帳號或密碼錯誤"
     
@@ -130,13 +148,14 @@ def login(user: schemas.UserAuth, request: Request, db: Session = Depends(get_db
         raise HTTPException(status_code=401, detail=generic_error_msg)
     
     log_operation(db, user.username, "LOGIN", "使用者成功登入", request.client.host)
+    response.set_cookie(key="username", value=user.username, httponly=True,path="/")
     return {"status": "success", "message": "登入成功"}
 
 @app.post("/api/upload")
 def upload_file(
     request: Request,                   # 👈 接收請求資訊 (為了抓 IP)
     file: UploadFile = File(...), 
-    username: str = Form(...),          # 👈 接收前端傳來的使用者帳號
+    username: str = Cookie(None),       # 👈 接收前端傳來的使用者帳號
     sql_db: Session = Depends(get_db)   # 👈 接收 SQLite 資料庫連線 (改名為 sql_db 避免衝突)
 ):
     MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB 
